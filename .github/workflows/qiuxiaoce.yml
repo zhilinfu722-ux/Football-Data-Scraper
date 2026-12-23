@@ -1,0 +1,54 @@
+name: Qiuxiaoce Chinese Name Mapping
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  update-tertiary:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '18'
+        cache: 'npm'
+    - name: Install dependencies
+      run: |
+        cd backend && npm install
+        cd ../scripts/datasources && npm install
+    - name: Pre-check + Update Chinese names
+      env:
+        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      run: |
+        cd scripts/datasources
+        node -e "
+          const SB_URL = process.env.SUPABASE_URL;
+          const SB_KEY = process.env.SUPABASE_ANON_KEY;
+
+          async function sbQuery(table, query) {
+            const params = new URLSearchParams();
+            for (const [k, v] of Object.entries(query)) params.append(k, String(v));
+            const res = await fetch(SB_URL + '/rest/v1/' + table + '?' + params, { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Accept': 'application/json' } });
+            return res.ok ? (await res.text() ? JSON.parse(await res.text()) : []) : [];
+          }
+
+          (async () => {
+            // Pre-check: count records without name_zh
+            const teamsMissing = await sbQuery('teams', { name_zh: 'is.null', select: 'id' });
+            const leaguesMissing = await sbQuery('leagues', { name_zh: 'is.null', select: 'id' });
+
+            if (teamsMissing.length === 0 && leaguesMissing.length === 0) {
+              console.log('Pre-check: all records have name_zh. Skipping qiuxiaoce API call.');
+              process.exit(0);
+            }
+
+            console.log('Pre-check: ' + teamsMissing.length + ' teams, ' + leaguesMissing.length + ' leagues missing name_zh');
+
+            // Dynamic import for ESM module
+            const { runQiuxiaoceMapping } = await import('./qiuxiaoce-mapping.js');
+            await runQiuxiaoceMapping();
+          })().catch(e => { console.error('Error:', e.message); process.exit(1); });
+        "

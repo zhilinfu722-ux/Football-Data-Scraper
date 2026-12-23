@@ -1,0 +1,66 @@
+name: Football-Data.org Primary Data
+
+on:
+  schedule:
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+
+jobs:
+  update-primary:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '18'
+        cache: 'npm'
+    - name: Install backend dependencies
+      run: cd backend && npm install
+    - name: Pre-check + Update primary data
+      env:
+        API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      run: |
+        cd backend
+        node -e "
+          const { DataService } = require('./dist/services/DataService');
+          const { PredictionService } = require('./dist/services/PredictionService');
+          const { createClient } = require('@supabase/supabase-js');
+          const winston = require('winston');
+          const logger = winston.createLogger({ level: 'info', format: winston.format.combine(winston.format.timestamp(), winston.format.json()), transports: [new winston.transports.Console({ format: winston.format.simple() })] });
+          const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);
+          const ds = new DataService(supabase, logger);
+          const ps = new PredictionService(supabase, logger);
+
+          (async () => {
+            // Pre-check: count leagues already synced today
+            const today = new Date().toISOString().slice(0, 10);
+            const { count: existingLeagues } = await supabase.from('leagues').select('*', { count: 'exact', head: true }).eq('source', 'api-football');
+            const { count: existingTeams } = await supabase.from('teams').select('*', { count: 'exact', head: true }).eq('source', 'api-football');
+            const { count: existingMatches } = await supabase.from('matches').select('*', { count: 'exact', head: true }).eq('source', 'api-football' });
+
+            logger.info('Pre-check: existing api-football data', { leagues: existingLeagues, teams: existingTeams, matches: existingMatches });
+
+            if (existingLeagues > 0 && existingMatches > 0) {
+              logger.info('Data already synced today. Skipping API call to save quota.');
+              process.exit(0);
+            }
+
+            let apiCalls = 0;
+            const origFetch = global.fetch;
+            global.fetch = async (...args) => {
+              apiCalls++;
+              return origFetch(...args);
+            };
+
+            try {
+              await ds.updateAllData();
+              await ps.generatePredictions();
+              logger.info('Primary data update complete', { apiCalls });
+            } catch (e) {
+              logger.error('Primary data update failed', { error: e.message, apiCalls });
+              process.exit(1);
+            }
+          })();
+        "

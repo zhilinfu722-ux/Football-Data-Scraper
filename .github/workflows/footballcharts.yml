@@ -1,0 +1,101 @@
+name: FootballCharts Secondary Data
+
+on:
+  schedule:
+    - cron: '0 6,18 * * *'
+  workflow_dispatch:
+
+jobs:
+  update-secondary:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '18'
+        cache: 'npm'
+    - name: Install dependencies
+      run: |
+        cd backend && npm install
+        cd ../scripts/datasources && npm install
+    - name: Pre-check + Update FootballCharts data
+      env:
+        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        FOOTBALLCHARTS_API_KEY: ${{ secrets.FOOTBALLCHARTS_API_KEY }}
+        FOOTBALLCHARTS_BASE_URL: ${{ secrets.FOOTBALLCHARTS_BASE_URL }}
+      run: |
+        cd scripts/datasources
+        node -e "
+          const BASE_URL = process.env.FOOTBALLCHARTS_BASE_URL || 'https://api.football-charts.com/api/v1';
+          const API_KEY = process.env.FOOTBALLCHARTS_API_KEY;
+          const SB_URL = process.env.SUPABASE_URL;
+          const SB_KEY = process.env.SUPABASE_ANON_KEY;
+          const SOURCE = 'footballcharts';
+
+          async function apiGet(endpoint) {
+            const res = await fetch(BASE_URL + endpoint, { headers: { 'Authorization': 'Bearer ' + API_KEY } });
+            if (res.status === 429) {
+              console.log('429 rate limited. Waiting 60s then retrying once...');
+              await new Promise(r => setTimeout(r, 60000));
+              const retry = await fetch(BASE_URL + endpoint, { headers: { 'Authorization': 'Bearer ' + API_KEY } });
+              if (!retry.ok) throw new Error('Retry failed: ' + retry.status);
+              return retry.json();
+            }
+            if (!res.ok) throw new Error('API ' + res.status + ': ' + await res.text());
+            return res.json();
+          }
+
+          async function sbQuery(table, query) {
+            const params = new URLSearchParams();
+            for (const [k, v] of Object.entries(query)) params.append(k, String(v));
+            const res = await fetch(SB_URL + '/rest/v1/' + table + '?' + params, { headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Accept': 'application/json' } });
+            return res.ok ? (await res.text() ? JSON.parse(await res.text()) : []) : [];
+          }
+
+          async function sbUpsert(table, record) {
+            const res = await fetch(SB_URL + '/rest/v1/' + table, { method: 'POST', headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates' }, body: JSON.stringify([record]) });
+            if (!res.ok) throw new Error('Supabase upsert ' + res.status);
+          }
+
+          (async () => {
+            // Pre-check: count footballcharts leagues already in DB
+            const existing = await sbQuery('leagues', { source: 'eq.' + SOURCE, select: 'id' });
+            if (existing.length > 0) {
+              console.log('Pre-check: ' + existing.length + ' footballcharts leagues already synced. Skipping API call.');
+              process.exit(0);
+            }
+
+            let apiCalls = 0;
+            let skipped = 0;
+            let inserted = 0;
+
+            console.log('Fetching leagues from FootballCharts...');
+            const data = await apiGet('/leagues/');
+            const leagues = data.leagues || [];
+            apiCalls++;
+
+            // Load mapping
+            const fs = await import('fs/promises');
+            const mapping = JSON.parse(await fs.readFile('./scripts/datasources/league-mapping.json', 'utf-8'));
+
+            for (const l of leagues) {
+              const key = l.league || 'unknown';
+              if (!mapping[key]) { skipped++; continue; }
+              const exists = await sbQuery('leagues', { source: 'eq.' + SOURCE, origin_id: 'eq.' + key, select: 'id' });
+              if (exists.length > 0) { skipped++; continue; }
+              await sbUpsert('leagues', {
+                name: mapping[key].internal_name || l.name,
+                name_zh: mapping[key].name_zh || null,
+                country: l.country || 'Unknown',
+                season: new Date().getFullYear(),
+                round: l.phase || 'Regular Season',
+                source: SOURCE,
+                origin_id: key
+              });
+              inserted++;
+            }
+
+            console.log('FootballCharts sync complete', { apiCalls, inserted, skipped, total: leagues.length });
+          })().catch(e => { console.error('Error:', e.message); process.exit(1); });
+        "
