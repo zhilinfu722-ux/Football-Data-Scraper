@@ -20,7 +20,14 @@ const SOURCE = 'football-data.org';
 const FREE_TIER_CODES = ['PL', 'PD', 'BL1', 'SA', 'FL1', 'DED', 'PPL', 'ELC', 'BSA', 'CL', 'WC', 'EC'];
 
 const CODE_TO_LEAGUE_ID = {
-  PL: 1, PD: 2, BL1: 4, SA: 3, FL1: 5, BSA: 6, CL: 7,
+  PL: 65,    // 英格兰超级联赛 (leagues.id=65, origin_id=premier)
+  PD: 86,    // 西班牙甲级联赛 (leagues.id=86, origin_id=spain1)
+  BL1: 31,   // 德国甲级联赛 (leagues.id=31, origin_id=germany1)
+  SA: 44,    // 意大利甲级联赛 (leagues.id=44, origin_id=italy1)
+  FL1: 27,   // 法国甲级联赛 (leagues.id=27, origin_id=france1)
+  BSA: 9,    // 巴西甲级联赛 (leagues.id=9, origin_id=brazil1)
+  CL: 95,    // 欧洲冠军联赛 (leagues.id=95, origin_id=ucl)
+  // 106/103/113 not in free tier
 };
 
 // Status mapping: football-data.org -> DB CHECK constraint

@@ -101,13 +101,14 @@ const Home: React.FC = () => {
         </motion.div>
       </section>
 
-      {/* Quick Stats */}
+      {/* Quick Stats - clickable cards */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, delay: 0.1 }}
-          className="card text-center"
+          onClick={() => window.location.href = '/matches'}
+          className="card text-center cursor-pointer hover:shadow-lg transition-shadow duration-300"
         >
           <Calendar className="w-12 h-12 text-primary-600 mx-auto mb-4" />
           <h3 className="text-2xl font-bold text-gray-900 mb-2">{t('home.stats.todayMatches')}</h3>
@@ -120,12 +121,13 @@ const Home: React.FC = () => {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, delay: 0.2 }}
-          className="card text-center"
+          onClick={() => window.location.href = '/predictions?tab=high-confidence'}
+          className="card text-center cursor-pointer hover:shadow-lg transition-shadow duration-300"
         >
           <Star className="w-12 h-12 text-warning-600 mx-auto mb-4" />
           <h3 className="text-2xl font-bold text-gray-900 mb-2">{t('home.stats.highConfidence')}</h3>
           <p className="text-3xl font-bold text-warning-600">
-            {loading ? '...' : predictions.filter(p => p.confidence_score >= 0.7).length}
+            {loading ? '...' : predictions.filter(p => (p.confidence_score || 0) >= 0.6).length}
           </p>
         </motion.div>
 
@@ -133,18 +135,23 @@ const Home: React.FC = () => {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6, delay: 0.3 }}
-          className="card text-center"
+          onClick={() => window.location.href = '/leagues'}
+          className="card text-center cursor-pointer hover:shadow-lg transition-shadow duration-300"
         >
           <Globe className="w-12 h-12 text-success-600 mx-auto mb-4" />
           <h3 className="text-2xl font-bold text-gray-900 mb-2">{t('home.stats.leaguesCovered')}</h3>
-          <p className="text-3xl font-bold text-success-600">11</p>
+          <p className="text-3xl font-bold text-success-600">101</p>
         </motion.div>
       </section>
 
-      {/* Today's Predictions Preview */}
+      {/* Predictions Preview */}
       <section>
         <div className="flex justify-between items-center mb-8">
-          <h2 className="text-3xl font-bold text-gray-900">{t('home.predictionsSection')}</h2>
+          <h2 className="text-3xl font-bold text-gray-900">
+            {predictions.length > 0 && predictions.some((p: any) => p.is_fallback)
+              ? '近期回测 / 演示预测'
+              : t('home.predictionsSection')}
+          </h2>
           <Link
             to="/predictions"
             className="btn btn-primary flex items-center"
@@ -166,8 +173,8 @@ const Home: React.FC = () => {
           </div>
         ) : predictions.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {predictions.slice(0, 6).map((prediction) => (
-              <PredictionCard key={prediction.id} prediction={prediction} />
+            {predictions.slice(0, 6).map((prediction, index) => (
+              <PredictionCard key={`match-${prediction.match_id}-index-${index}`} prediction={prediction} />
             ))}
           </div>
         ) : (
@@ -217,13 +224,14 @@ const Home: React.FC = () => {
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.5, delay: index * 0.1 }}
-              className="card flex items-center space-x-4 hover:shadow-lg transition-shadow duration-300"
+              onClick={() => window.location.href = '/leagues'}
+              className="card flex items-center space-x-4 hover:shadow-lg transition-shadow duration-300 cursor-pointer"
             >
               <div className={`w-12 h-12 rounded-full ${league.color} flex items-center justify-center text-white font-bold`}>
                 {(league.name || '?').charAt(0).toUpperCase()}
               </div>
               <div>
-                <h3 className="font-semibold text-gray-900">{league.name}</h3>
+                <h3 className="font-semibold text-gray-900">{league.name || '未知联赛'}</h3>
                 <p className="text-gray-600">{league.country}</p>
               </div>
             </motion.div>

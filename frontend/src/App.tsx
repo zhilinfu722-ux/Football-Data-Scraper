@@ -7,6 +7,7 @@ import Navbar from './components/Navbar';
 import Home from './pages/Home';
 import Predictions from './pages/Predictions';
 import Matches from './pages/Matches';
+import MatchDetail from './pages/MatchDetail';
 import Teams from './pages/Teams';
 import Leagues from './pages/Leagues';
 import Login from './pages/Login';
@@ -26,6 +27,7 @@ function App() {
                 <Route path="/" element={<Home />} />
                 <Route path="/predictions" element={<Predictions />} />
                 <Route path="/matches" element={<Matches />} />
+                <Route path="/matches/:id" element={<MatchDetail />} />
                 <Route path="/teams" element={<Teams />} />
                 <Route path="/leagues" element={<Leagues />} />
                 <Route path="/login" element={<Login />} />

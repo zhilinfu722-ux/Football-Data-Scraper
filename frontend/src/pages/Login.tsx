@@ -14,15 +14,20 @@ const Login: React.FC = () => {
   const navigate = useNavigate();
   const { t } = useTranslation();
 
+  const [error, setError] = useState<string | null>(null);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    setError(null);
 
     try {
       await signIn(email, password);
       navigate('/');
-    } catch (error) {
+    } catch (error: any) {
       console.error('Login error:', error);
+      const msg = error?.message || error?.error?.message || '登录失败，请检查邮箱和密码';
+      setError(msg);
     } finally {
       setLoading(false);
     }
@@ -117,6 +122,12 @@ const Login: React.FC = () => {
               {loading ? t('login.signingIn') : t('login.signIn')}
             </button>
           </div>
+
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm text-center">
+              {error}
+            </div>
+          )}
 
           <div className="text-center">
             <Link

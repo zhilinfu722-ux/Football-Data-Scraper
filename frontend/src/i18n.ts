@@ -73,6 +73,7 @@ const zh = {
     title: '足球预测',
     subtitle: '针对即将开始的足球比赛，提供带置信度评分的 AI 博彩预测',
     tabs: {
+      upcoming: '近期',
       today: '今天',
       tomorrow: '明天',
       highConfidence: '高置信度',

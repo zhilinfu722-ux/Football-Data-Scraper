@@ -85,7 +85,7 @@ const Predictions: React.FC = () => {
   });
 
   const viewOptions = [
-    { key: 'upcoming', label: t('predictions.tabs.today'), icon: Calendar },
+    { key: 'upcoming', label: t('predictions.tabs.upcoming'), icon: Calendar },
     { key: 'today', label: t('predictions.tabs.today'), icon: Calendar },
     { key: 'tomorrow', label: t('predictions.tabs.tomorrow'), icon: Calendar },
     { key: 'high-confidence', label: t('predictions.tabs.highConfidence'), icon: Star },
@@ -260,7 +260,7 @@ const Predictions: React.FC = () => {
         >
           {sortedPredictions.map((prediction, index) => (
             <motion.div
-              key={prediction.id ?? prediction.match_id ?? `${prediction.match?.home_team?.name}-${prediction.match?.away_team?.name}-${prediction.match?.date}-${index}`}
+              key={`match-${prediction.match_id ?? prediction.id}-index-${index}`}
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3, delay: index * 0.1 }}

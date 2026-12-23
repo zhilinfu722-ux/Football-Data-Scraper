@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { Heart, Calendar, Target, TrendingUp } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
+import toast from 'react-hot-toast';
+import { formatToBeijingTime } from '../utils/date';
 
 interface Prediction {
   id: number;
@@ -68,12 +70,7 @@ const PredictionCard: React.FC<PredictionCardProps> = ({ prediction }) => {
   };
 
   const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('zh-CN', {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
+    return formatToBeijingTime(dateString);
   };
 
   return (
@@ -106,7 +103,7 @@ const PredictionCard: React.FC<PredictionCardProps> = ({ prediction }) => {
             />
           )}
           <span className="text-sm font-medium text-gray-700">
-            {prediction.match.league ? (prediction.match.league.name_zh || prediction.match.league.name) : t('home.leaguesSection')}
+            {prediction.match.league ? (prediction.match.league.name_zh || prediction.match.league.name || '未知联赛') : '未知联赛'}
           </span>
           {prediction.is_fallback && (
             <span className="text-xs text-orange-600 bg-orange-100 px-2 py-0.5 rounded-full">
@@ -194,6 +191,7 @@ const PredictionCard: React.FC<PredictionCardProps> = ({ prediction }) => {
           <button
             className="text-gray-400 hover:text-red-500 transition-colors"
             title={t('predictionCard.savePrediction')}
+            onClick={() => toast.success('已收藏')}
           >
             <Heart className="h-4 w-4" />
           </button>

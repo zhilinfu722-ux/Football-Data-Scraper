@@ -3,6 +3,7 @@ import { User, Settings, LogOut, Heart, Calendar } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
+import { formatToBeijingDate } from '../utils/date';
 
 interface SavedPrediction {
   id: number;
@@ -124,7 +125,7 @@ const Profile: React.FC = () => {
                     <div className="flex items-center space-x-2 mb-2">
                       <Calendar className="h-4 w-4 text-gray-400" />
                       <span className="text-sm text-gray-500">
-                        {new Date(savedPrediction.prediction.match.date).toLocaleDateString()}
+                        {formatToBeijingDate(savedPrediction.prediction.match.date)}
                       </span>
                     </div>
                     <h3 className="font-semibold text-gray-900">

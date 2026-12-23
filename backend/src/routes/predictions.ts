@@ -25,6 +25,21 @@ function setCached(key: string, data: any[]): void {
 function clearCache(): void {
   cacheStore.clear();
 }
+// Keep only the latest prediction per match (DB may contain duplicate rows, e.g. id=0 fallback rows)
+function dedupeByMatch(preds: any[] | null | undefined): any[] {
+  if (!preds) return [];
+  const latest = new Map<number, any>();
+  for (const p of preds) {
+    const key = p?.match_id ?? p?.id;
+    if (key === undefined || key === null) continue;
+    const existing = latest.get(key);
+    if (!existing || String(p?.prediction_date || '') > String(existing.prediction_date || '')) {
+      latest.set(key, p);
+    }
+  }
+  return Array.from(latest.values());
+}
+
 
 // Test endpoint to check database connection
 router.get('/test', async (req: Request, res: Response) => {
@@ -135,8 +150,9 @@ router.get('/', async (req: Request, res: Response) => {
     const total = count || 0;
     const totalPages = Math.ceil(total / limitNum);
 
+    const deduped = dedupeByMatch(data);
     const response: PaginatedResponse<any> = {
-      data: data || [],
+      data: deduped,
       pagination: {
         page: pageNum,
         limit: limitNum,
@@ -228,7 +244,7 @@ router.get('/high-confidence', async (req: Request, res: Response) => {
 
     res.json({
       success: true,
-      data: data || []
+      data: dedupeByMatch(data)
     } as ApiResponse<any[]>);
 
   } catch (error) {
@@ -283,7 +299,7 @@ router.get('/today', async (req: Request, res: Response) => {
       } as ApiResponse<null>);
     }
 
-    const result = data || [];
+    const result = dedupeByMatch(data);
 
     // Fallback: if no predictions for today, return recent FINISHED matches with cold-start predictions
     if (result.length === 0) {
@@ -291,7 +307,7 @@ router.get('/today', async (req: Request, res: Response) => {
 
       const { data: recentMatches } = await supabase
         .from('matches')
-        .select('id, date, status, league_id, home_team_id, away_team_id, home_goals, away_goals')
+        .select('id, date, status, league_id, home_team_id, away_team_id, home_goals, away_goals, league:leagues(*)')
         .eq('status', 'FINISHED')
         .order('date', { ascending: false })
         .limit(10);
@@ -342,7 +358,7 @@ router.get('/today', async (req: Request, res: Response) => {
             match_id: match.id,
             ...coldPred,
             prediction_date: new Date().toISOString(),
-            match: { ...match, home_team: homeTeam, away_team: awayTeam, league: null },
+            match: { ...match, home_team: homeTeam, away_team: awayTeam },
             is_fallback: true
           });
         }
@@ -350,7 +366,7 @@ router.get('/today', async (req: Request, res: Response) => {
 
       setCached(cacheKey, fallbackPreds);
       console.log('Fallback /predictions/today:', fallbackPreds.length, 'records');
-      return res.json({ success: true, data: fallbackPreds } as ApiResponse<any[]>);
+      return res.json({ success: true, data: dedupeByMatch(fallbackPreds) } as ApiResponse<any[]>);
     }
 
     setCached(cacheKey, result);
@@ -419,7 +435,7 @@ router.get('/tomorrow', async (req: Request, res: Response) => {
       } as ApiResponse<null>);
     }
 
-    const result = data || [];
+    const result = dedupeByMatch(data);
     setCached(cacheKey, result);
     console.log('Cached /predictions/tomorrow:', result.length, 'records');
 
@@ -640,7 +656,7 @@ router.get('/upcoming', async (req: Request, res: Response) => {
       console.log('[upcoming] No scheduled matches. Fetching recent FINISHED matches for cold-start predictions...');
       const { data: recentMatches, error: recentError } = await supabase
         .from('matches')
-        .select('id, date, status, league_id, home_team_id, away_team_id, home_goals, away_goals')
+        .select('id, date, status, league_id, home_team_id, away_team_id, home_goals, away_goals, league:leagues(*)')
         .eq('status', 'FINISHED')
         .order('date', { ascending: false })
         .limit(10);
@@ -663,8 +679,7 @@ router.get('/upcoming', async (req: Request, res: Response) => {
       matchesData = (recentMatches || []).map((m: any) => ({
           ...m,
           home_team: m.home_team_id ? teamMap.get(m.home_team_id) : null,
-          away_team: m.away_team_id ? teamMap.get(m.away_team_id) : null,
-          league: null
+          away_team: m.away_team_id ? teamMap.get(m.away_team_id) : null
         }));
       console.log(`[upcoming] Found ${matchesData.length} recent FINISHED matches, ${matchesData.filter(m => m.home_team && m.away_team).length} with teams`);
     }
