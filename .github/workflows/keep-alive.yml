@@ -1,0 +1,34 @@
+name: Keep Alive
+
+# Ping the deployed Render services every 10 minutes so they never go to sleep.
+# Render free-tier web services spin down after 15 minutes of no traffic,
+# causing the next visitor to see a timeout / 503 / 404 until cold start finishes.
+# This cron keeps both the frontend (static) and backend (web) services warm.
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping frontend
+        run: |
+          echo "Pinging frontend..."
+          # Any 2xx/3xx/4xx means the service is up and warm; only network/5xx means it's down.
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 https://football-predictions.onrender.com || echo "000")
+          echo "Frontend HTTP code: $code"
+          if [ "$code" = "000" ]; then
+            echo "Frontend did not respond (cold start or down)."
+          fi
+
+      - name: Ping backend
+        run: |
+          echo "Pinging backend..."
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 https://football-predictions-api.onrender.com/health || echo "000")
+          echo "Backend HTTP code: $code"
+          if [ "$code" = "000" ]; then
+            echo "Backend did not respond (cold start or down)."
+          fi
