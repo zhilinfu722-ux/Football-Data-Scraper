@@ -1,5 +1,10 @@
 name: Deploy and Update Data
 
+# Deployment is handled by Render's GitHub integration (webhook): pushing to
+# main auto-triggers a rebuild/deploy of both services. This workflow only
+# verifies the builds so a broken commit is caught early. No Render secrets
+# are required here.
+
 on:
   push:
     branches: [ main ]
@@ -9,116 +14,62 @@ on:
   workflow_dispatch:
 
 jobs:
-  deploy-backend:
+  build-backend:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
         node-version: '18'
-    
+
     - name: Install dependencies
       run: |
         cd backend
         npm install
-    
+
     - name: Build backend
       run: |
         cd backend
         npm run build
-    
-    - name: Deploy to Render
-      env:
-        RENDER_TOKEN: ${{ secrets.RENDER_TOKEN }}
-        RENDER_SERVICE_ID: ${{ secrets.RENDER_BACKEND_SERVICE_ID }}
-      run: |
-        if [ -z "$RENDER_TOKEN" ] || [ -z "$RENDER_SERVICE_ID" ]; then
-          echo "Error: Missing Render deployment secrets"
-          exit 1
-        fi
-        
-        echo "Triggering Render deployment for backend..."
-        response=$(curl -s -w "%{http_code}" -X POST "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" \
-          -H "Authorization: Bearer $RENDER_TOKEN" \
-          -H "Content-Type: application/json")
-        
-        http_code="${response: -3}"
-        response_body="${response%???}"
-        
-        if [ "$http_code" -eq 201 ]; then
-          echo "Backend deployment triggered successfully"
-          echo "Response: $response_body"
-        else
-          echo "Error: Backend deployment failed with status $http_code"
-          echo "Response: $response_body"
-          exit 1
-        fi
 
-  deploy-frontend:
+  build-frontend:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '18'
-    
+        node-version: '20'
+
     - name: Install dependencies
       run: |
-        cd backend
+        cd frontend
         npm install
-    
+
     - name: Build frontend
       run: |
         cd frontend
         npm run build
-    
-    - name: Deploy to Render
-      env:
-        RENDER_TOKEN: ${{ secrets.RENDER_TOKEN }}
-        RENDER_SERVICE_ID: ${{ secrets.RENDER_FRONTEND_SERVICE_ID }}
-      run: |
-        if [ -z "$RENDER_TOKEN" ] || [ -z "$RENDER_SERVICE_ID" ]; then
-          echo "Error: Missing Render deployment secrets"
-          exit 1
-        fi
-        
-        echo "Triggering Render deployment for frontend..."
-        response=$(curl -s -w "%{http_code}" -X POST "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys" \
-          -H "Authorization: Bearer $RENDER_TOKEN" \
-          -H "Content-Type: application/json")
-        
-        http_code="${response: -3}"
-        response_body="${response%???}"
-        
-        if [ "$http_code" -eq 201 ]; then
-          echo "Frontend deployment triggered successfully"
-          echo "Response: $response_body"
-        else
-          echo "Error: Frontend deployment failed with status $http_code"
-          echo "Response: $response_body"
-          exit 1
-        fi
 
   update-data:
     runs-on: ubuntu-latest
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
         node-version: '18'
-    
+
     - name: Install dependencies
       run: |
         cd backend
         npm install
-    
+
     - name: Update football data
       env:
         API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
@@ -127,7 +78,7 @@ jobs:
       run: |
         cd backend
         npm run update-data
-    
+
     - name: Generate predictions
       env:
         SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -140,18 +91,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
-    
+
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '20'
-    
-    - name: Install dependencies
+        node-version: '18'
+
+    - name: Install backend dependencies
       run: |
-        cd frontend
+        cd backend
         npm install
-    
+
     - name: Run backend tests
       run: |
         cd backend
-        npm test 
+        npm test
