@@ -61,4 +61,6 @@ export interface DataSourceAdapter {
   fetchTeams(leagueId: number, season: number): Promise<TeamData[]>;
   fetchMatches(leagueId: number, season: number, fromDate: string, toDate: string): Promise<MatchData[]>;
   fetchChineseNames?(): Promise<ChineseNameMapping>;
+  /** Optional: check if API quota is available (for quota-gated sources) */
+  hasQuota?(): boolean;
 }

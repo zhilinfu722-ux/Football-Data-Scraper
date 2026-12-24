@@ -3,6 +3,9 @@ import { ApiFootballAdapter } from './ApiFootballAdapter';
 import { FootballDataOrgAdapter } from './FootballDataOrgAdapter';
 import { FootballChartsAdapter } from './FootballChartsAdapter';
 import { QiuxiaoceAdapter } from './QiuxiaoceAdapter';
+import { OpenLigaDBAdapter } from './OpenLigaDBAdapter';
+import { TheSportsDBAdapter } from './TheSportsDBAdapter';
+import { OpenFootballAdapter } from './OpenFootballAdapter';
 
 export class AdapterRegistry {
   private adapters: Map<string, DataSourceAdapter> = new Map();
@@ -19,9 +22,29 @@ export class AdapterRegistry {
     return this.adapters.get(name);
   }
 
+  /**
+   * Free-first priority order:
+   * 1. football-data.org (free tier, primary)
+   * 2. API-Football (if key present, quota-gated)
+   * 3. OpenLigaDB (free German backup)
+   * 4. FootballCharts (free 98-league breadth)
+   * 5. TheSportsDB (free metadata/crests)
+   * 6. OpenFootball (free static fixtures last-resort)
+   */
   getPrimary(): DataSourceAdapter | undefined {
-    // Try API-Football first, then football-data.org
-    return this.adapters.get('API-Football') || this.adapters.get('football-data.org');
+    const order = [
+      'football-data.org',
+      'API-Football',
+      'OpenLigaDB',
+      'FootballCharts',
+      'TheSportsDB',
+      'OpenFootball'
+    ];
+    for (const name of order) {
+      const adapter = this.adapters.get(name);
+      if (adapter && adapter.info.isActive) return adapter;
+    }
+    return undefined;
   }
 
   getAll(): DataSourceAdapter[] {
@@ -40,15 +63,23 @@ export class AdapterRegistry {
 export function createDefaultRegistry(apiFootballKey?: string, footballDataKey?: string): AdapterRegistry {
   const registry = new AdapterRegistry();
 
-  if (apiFootballKey) {
-    registry.register(new ApiFootballAdapter(apiFootballKey));
-  }
-
+  // Free-first: football-data.org primary
   if (footballDataKey) {
     registry.register(new FootballDataOrgAdapter(footballDataKey));
   }
 
+  // API-Football (paid, secondary)
+  if (apiFootballKey) {
+    registry.register(new ApiFootballAdapter(apiFootballKey));
+  }
+
+  // Free backups
+  registry.register(new OpenLigaDBAdapter());
   registry.register(new FootballChartsAdapter());
+  registry.register(new TheSportsDBAdapter());
+  registry.register(new OpenFootballAdapter());
+
+  // Chinese names
   registry.register(new QiuxiaoceAdapter());
 
   return registry;

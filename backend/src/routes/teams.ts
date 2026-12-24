@@ -7,7 +7,7 @@ const router = express.Router();
 // Get all teams
 router.get('/', async (req: Request, res: Response) => {
   try {
-    const { page = 1, limit = 20, country, league } = req.query;
+    const { page = 1, limit = 500, country, league } = req.query;
 
     let query = supabase
       .from('teams')
@@ -37,9 +37,36 @@ router.get('/', async (req: Request, res: Response) => {
       } as ApiResponse<null>);
     }
 
+    // Enrich each team with its league (teams table has no league_id column,
+    // so derive it from matches: the league the team most recently played in).
+    // This powers the league filter + heat-tier sorting without a schema change.
+    let teamLeagueMap: Record<number, number> = {};
+    if (data && data.length > 0) {
+      const teamIds = data.map((t: any) => t.id);
+      const { data: matchRows } = await supabase
+        .from('matches')
+        .select('home_team_id, away_team_id, league_id')
+        .limit(1000);
+      if (matchRows) {
+        for (const m of matchRows) {
+          if (m.home_team_id && m.league_id && teamIds.includes(m.home_team_id) && !(m.home_team_id in teamLeagueMap)) {
+            teamLeagueMap[m.home_team_id] = m.league_id;
+          }
+          if (m.away_team_id && m.league_id && teamIds.includes(m.away_team_id) && !(m.away_team_id in teamLeagueMap)) {
+            teamLeagueMap[m.away_team_id] = m.league_id;
+          }
+        }
+      }
+    }
+
+    const enriched = (data || []).map((t: any) => ({
+      ...t,
+      league_id: teamLeagueMap[t.id] || null,
+    }));
+
     res.json({
       success: true,
-      data: data || []
+      data: enriched
     } as ApiResponse<any[]>);
 
   } catch (error) {

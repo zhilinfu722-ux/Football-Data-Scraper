@@ -201,9 +201,42 @@ router.get('/match/:matchId', async (req: Request, res: Response) => {
       } as ApiResponse<null>);
     }
 
+    // DB-stored predictions don't persist best_score (only cold-start rows do).
+    // Compute it on the fly from the match's Elo history so the detail page
+    // can always show the predicted score.
+    let enriched = data;
+    if (data && !data.best_score && data.match) {
+      try {
+        const { data: allHistory } = await supabase
+          .from('matches')
+          .select('home_team_id, away_team_id, home_goals, away_goals, date')
+          .eq('status', 'FINISHED')
+          .order('date', { ascending: true })
+          .limit(200);
+        const teamElos = computeTeamElos(allHistory || []);
+        const homeTeamId = data.match.home_team?.id || data.match.home_team_id || 0;
+        const awayTeamId = data.match.away_team?.id || data.match.away_team_id || 0;
+        const homeHistory = (allHistory || []).filter(
+          (m: any) => m.home_team_id === homeTeamId || m.away_team_id === homeTeamId
+        );
+        const awayHistory = (allHistory || []).filter(
+          (m: any) => m.home_team_id === awayTeamId || m.away_team_id === awayTeamId
+        );
+        const computed = generateColdStartPrediction(
+          { ...data.match, homeHistory, awayHistory },
+          teamElos
+        );
+        if (computed?.best_score) {
+          enriched = { ...data, best_score: computed.best_score };
+        }
+      } catch (e) {
+        console.error('[match/:id] best_score compute failed:', e);
+      }
+    }
+
     res.json({
       success: true,
-      data
+      data: enriched
     } as ApiResponse<any>);
 
   } catch (error) {
@@ -268,43 +301,41 @@ router.get('/today', async (req: Request, res: Response) => {
 
     console.log('Cache miss: /predictions/today, querying DB...');
 
-    // Beijing time UTC+8
+    // Beijing time UTC+8. Build today's start as a UTC instant so it is
+    // independent of the server's local timezone (new Date(y,m,d) would
+    // use server-local tz, which is wrong for a Beijing-calendar boundary).
     const now = new Date();
     const beijingOffset = 8 * 60 * 60 * 1000;
     const beijingNow = new Date(now.getTime() + beijingOffset);
-    const startOfDay = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate()).toISOString();
-    const endOfDay = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() + 1).toISOString();
+    const todayStart = new Date(Date.UTC(
+      beijingNow.getUTCFullYear(), beijingNow.getUTCMonth(), beijingNow.getUTCDate()
+    ));
+    const next7End = new Date(todayStart.getTime() + 7 * 86400000);
 
-    const { data, error } = await supabase
-      .from('predictions')
+    // Query SCHEDULED matches in next 7 days (same as /upcoming)
+    let matchesData: any[] = [];
+    let { data: scheduledMatches, error: schedError } = await supabase
+      .from('matches')
       .select(`
         *,
-        match:matches(
-          *,
-          home_team:teams!home_team_id(*),
-          away_team:teams!away_team_id(*),
-          league:leagues(*)
-        )
+        home_team:teams!home_team_id(*),
+        away_team:teams!away_team_id(*),
+        league:leagues(*)
       `)
-      .gte('match.date', startOfDay)
-      .lt('match.date', endOfDay);
+      .gte('date', todayStart.toISOString())
+      .lt('date', next7End.toISOString())
+      .order('date', { ascending: true })
+      .limit(50);
 
-    if (error) {
-      console.error('Supabase error on /today:', error.code, '-', error.message);
-      // Negative cache: store empty result to prevent repeated DB hits on permission errors
-      setCached(cacheKey, []);
-      return res.status(500).json({
-        success: false,
-        error: '数据暂时不可用，请稍后重试'
-      } as ApiResponse<null>);
-    }
+    if (schedError) console.error('[today] Scheduled error:', schedError.message);
+    matchesData = (scheduledMatches || []).filter(m => m.home_team && m.away_team);
 
-    const result = dedupeByMatch(data);
+    let isFallback = false;
 
-    // Fallback: if no predictions for today, return recent FINISHED matches with cold-start predictions
-    if (result.length === 0) {
-      console.log('Cache miss: /predictions/today - no scheduled matches, falling back to recent FINISHED...');
-
+    // Fallback: if no scheduled matches, get recent FINISHED matches
+    if (matchesData.length === 0) {
+      isFallback = true;
+      console.log('[today] No scheduled matches. Fetching recent FINISHED...');
       const { data: recentMatches } = await supabase
         .from('matches')
         .select('id, date, status, league_id, home_team_id, away_team_id, home_goals, away_goals, league:leagues(*)')
@@ -316,63 +347,92 @@ router.get('/today', async (req: Request, res: Response) => {
       const teamMap = new Map<number, any>();
       (allTeams || []).forEach((t: any) => teamMap.set(t.id, t));
 
-      const fallbackPreds: any[] = [];
-      for (const match of (recentMatches || [])) {
-        if (!match.home_team_id || !match.away_team_id) continue;
-        const homeTeam = teamMap.get(match.home_team_id);
-        const awayTeam = teamMap.get(match.away_team_id);
-        if (!homeTeam || !awayTeam) continue;
+      // Fetch ALL finished matches ONCE for Elo
+      const { data: allHistory } = await supabase
+        .from('matches')
+        .select('home_team_id, away_team_id, home_goals, away_goals, date')
+        .eq('status', 'FINISHED')
+        .order('date', { ascending: true })
+        .limit(200);
 
-        const homeNameEn = homeTeam.name;
-        const awayNameEn = awayTeam.name;
+      matchesData = (recentMatches || []).filter(m => {
+        if (!m.home_team_id || !m.away_team_id) return false;
+        const home = teamMap.get(m.home_team_id);
+        const away = teamMap.get(m.away_team_id);
+        return home && away;
+      }).map(m => ({
+        ...m,
+        home_team: teamMap.get(m.home_team_id),
+        away_team: teamMap.get(m.away_team_id)
+      }));
+    }
 
-        // Fetch history for Elo
-        const { data: allHistory } = await supabase
-          .from('matches')
-          .select('home_team_id, away_team_id, home_goals, away_goals')
-          .eq('status', 'FINISHED')
-          .limit(50);
+    // Generate cold-start predictions
+    const predictions: any[] = [];
 
-        let homeHistory: any[] = [];
-        let awayHistory: any[] = [];
-        if (allHistory) {
-          for (const h of allHistory) {
-            if (h.home_team_id === match.home_team_id || h.away_team_id === match.home_team_id)
-              homeHistory.push(h);
-            if (h.home_team_id === match.away_team_id || h.away_team_id === match.away_team_id)
-              awayHistory.push(h);
-          }
-        }
+    // Fetch ALL finished matches ONCE for Elo (if not already fetched)
+    let allHistory: any[] = [];
+    if (isFallback) {
+      // Already fetched above
+      const { data: hist } = await supabase
+        .from('matches')
+        .select('home_team_id, away_team_id, home_goals, away_goals, date')
+        .eq('status', 'FINISHED')
+        .order('date', { ascending: true })
+        .limit(200);
+      allHistory = hist || [];
+    } else {
+      const { data: hist } = await supabase
+        .from('matches')
+        .select('home_team_id, away_team_id, home_goals, away_goals, date')
+        .eq('status', 'FINISHED')
+        .order('date', { ascending: true })
+        .limit(200);
+      allHistory = hist || [];
+    }
 
-        const coldPred = generateColdStartPrediction({
-          ...match,
-          home_team: homeTeam,
-          away_team: awayTeam,
-          homeHistory,
-          awayHistory
-        });
+    // Global divergent Elo per team (uses opponent's running Elo)
+    const teamElos = computeTeamElos(allHistory);
 
-        if (coldPred) {
-          fallbackPreds.push({
-            id: 0,
-            match_id: match.id,
-            ...coldPred,
-            prediction_date: new Date().toISOString(),
-            match: { ...match, home_team: homeTeam, away_team: awayTeam },
-            is_fallback: true
-          });
+    for (const match of matchesData || []) {
+      if (!match.home_team?.name || !match.away_team?.name) continue;
+
+      const homeTeamId = match.home_team.id || match.home_team_id;
+      const awayTeamId = match.away_team.id || match.away_team_id;
+
+      let homeHistory: any[] = [];
+      let awayHistory: any[] = [];
+      if (allHistory) {
+        for (const h of allHistory) {
+          if (h.home_team_id === homeTeamId || h.away_team_id === homeTeamId)
+            homeHistory.push(h);
+          if (h.home_team_id === awayTeamId || h.away_team_id === awayTeamId)
+            awayHistory.push(h);
         }
       }
 
-      setCached(cacheKey, fallbackPreds);
-      console.log('Fallback /predictions/today:', fallbackPreds.length, 'records');
-      return res.json({ success: true, data: dedupeByMatch(fallbackPreds) } as ApiResponse<any[]>);
+      const coldPred = generateColdStartPrediction({
+        ...match,
+        homeHistory,
+        awayHistory
+      }, teamElos);
+
+      if (coldPred) {
+        predictions.push({
+          id: 0,
+          match_id: match.id,
+          ...coldPred,
+          prediction_date: new Date().toISOString(),
+          match: match,
+          is_fallback: isFallback
+        });
+      }
     }
 
-    setCached(cacheKey, result);
-    console.log('Cached /predictions/today:', result.length, 'records');
+    setCached(cacheKey, predictions);
+    console.log(`[today] ${predictions.length} predictions generated (fallback: ${isFallback})`);
 
-    res.json({ success: true, data: result } as ApiResponse<any[]>);
+    res.json({ success: true, data: predictions } as ApiResponse<any[]>);
 
   } catch (error) {
     console.error('Error fetching today predictions:', error);
@@ -404,13 +464,16 @@ router.get('/tomorrow', async (req: Request, res: Response) => {
   try {
     console.log('Cache miss: /predictions/tomorrow, querying DB...');
 
-    // Beijing time UTC+8
+    // Beijing time UTC+8 (UTC-based construction, tz-independent)
     const now = new Date();
     const beijingOffset = 8 * 60 * 60 * 1000;
     const beijingNow = new Date(now.getTime() + beijingOffset);
-    const tomorrow = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() + 1);
+    const bYear = beijingNow.getUTCFullYear();
+    const bMonth = beijingNow.getUTCMonth();
+    const bDay = beijingNow.getUTCDate();
+    const tomorrow = new Date(Date.UTC(bYear, bMonth, bDay + 1));
     const startOfDay = tomorrow.toISOString();
-    const endOfDay = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate() + 2).toISOString();
+    const endOfDay = new Date(Date.UTC(bYear, bMonth, bDay + 2)).toISOString();
 
     const { data, error } = await supabase
       .from('predictions')
@@ -506,30 +569,54 @@ interface TeamElo {
   elo: number;
 }
 
-function calculateEloFromHistory(teamName: string, matches: any[]): number {
-  if (!matches || matches.length === 0) return 1500; // default Elo
+function calculateEloFromHistory(teamId: number, matches: any[]): number {
+  if (!matches || matches.length === 0 || !teamId) return 1500;
 
   let elo = 1500;
   const k = 20;
 
   for (const m of matches) {
-    const homeName = m.home_team?.name || m.home_team_name || '';
-    const awayName = m.away_team?.name || m.away_team_name || '';
-    const isHome = homeName === teamName;
-    const isAway = awayName === teamName;
+    const isHome = m.home_team_id === teamId;
+    const isAway = m.away_team_id === teamId;
     if (!isHome && !isAway) continue;
 
     const homeGoals = m.home_goals || 0;
     const awayGoals = m.away_goals || 0;
     const actual = isHome ? (homeGoals > awayGoals ? 1 : homeGoals < awayGoals ? 0 : 0.5) : (awayGoals > homeGoals ? 1 : awayGoals < homeGoals ? 0 : 0.5);
 
-    // Opponent Elo: approximate with default 1500 if unknown
     const opponentElo = 1500;
     const expected = 1 / (1 + Math.pow(10, (opponentElo - elo) / 400));
     elo = elo + k * (actual - expected);
   }
 
   return Math.round(elo);
+}
+
+// Compute a global Elo per team from finished history (chronological, using the
+// opponent's running Elo instead of a hard-coded 1500). This makes Elo values
+// actually diverge between teams instead of all collapsing to ~1500.
+function computeTeamElos(history: any[]): Map<number, number> {
+  const elos = new Map<number, number>();
+  const ensure = (id: number) => {
+    if (!elos.has(id)) elos.set(id, 1500);
+    return elos.get(id)!;
+  };
+  for (const m of history || []) {
+    const homeId = m.home_team_id;
+    const awayId = m.away_team_id;
+    if (!homeId || !awayId) continue;
+    const homeElo = ensure(homeId);
+    const awayElo = ensure(awayId);
+    const hg = m.home_goals || 0;
+    const ag = m.away_goals || 0;
+    const actualHome = hg > ag ? 1 : hg < ag ? 0 : 0.5;
+    const k = 20;
+    const expHome = 1 / (1 + Math.pow(10, (awayElo - homeElo) / 400));
+    const expAway = 1 - expHome;
+    elos.set(homeId, homeElo + k * (actualHome - expHome));
+    elos.set(awayId, awayElo + k * ((1 - actualHome) - expAway));
+  }
+  return elos;
 }
 
 function poissonProbability(lambda: number, k: number): number {
@@ -543,26 +630,33 @@ function factorial(n: number): number {
   return result;
 }
 
-function generateColdStartPrediction(match: any): any | null {
-  // Use English name for Elo matching (history stores English names)
-  const homeNameEn = match.home_team?.name || match.home_team_name || '';
-  const awayNameEn = match.away_team?.name || match.away_team_name || '';
+function generateColdStartPrediction(match: any, teamElos?: Map<number, number>): any | null {
+  // Use team_id for Elo matching (history stores team_id)
+  const homeTeamId = match.home_team?.id || match.home_team_id || 0;
+  const awayTeamId = match.away_team?.id || match.away_team_id || 0;
   // Display name: prefer Chinese, fall back to English
-  const homeNameZh = match.home_team?.name_zh || homeNameEn;
-  const awayNameZh = match.away_team?.name_zh || awayNameEn;
-  if (!homeNameEn || !awayNameEn) return null;
+  const homeNameZh = match.home_team?.name_zh || match.home_team?.name || '';
+  const awayNameZh = match.away_team?.name_zh || match.away_team?.name || '';
+  if (!homeTeamId || !awayTeamId) return null;
 
   // Get team history
   const homeHistory = match.homeHistory || [];
   const awayHistory = match.awayHistory || [];
 
-  const homeElo = calculateEloFromHistory(homeNameEn, homeHistory);
-  const awayElo = calculateEloFromHistory(awayNameEn, awayHistory);
+  // Prefer global Elo map (divergent); fall back to per-team calculation
+  let homeElo: number, awayElo: number;
+  if (teamElos && teamElos.has(homeTeamId) && teamElos.has(awayTeamId)) {
+    homeElo = teamElos.get(homeTeamId)!;
+    awayElo = teamElos.get(awayTeamId)!;
+  } else {
+    homeElo = calculateEloFromHistory(homeTeamId, homeHistory);
+    awayElo = calculateEloFromHistory(awayTeamId, awayHistory);
+  }
 
-  // Expected goals based on Elo difference
-  const eloDiff = homeElo - awayElo;
-  const homeExpectedGoals = Math.max(0.3, 1.4 + eloDiff / 200);
-  const awayExpectedGoals = Math.max(0.3, 1.4 - eloDiff / 200);
+  // Expected goals based on Elo difference (capped to prevent extreme probabilities)
+  const eloDiff = Math.max(-80, Math.min(80, homeElo - awayElo));
+  const homeExpectedGoals = Math.max(0.5, Math.min(2.8, 1.4 + eloDiff / 200));
+  const awayExpectedGoals = Math.max(0.5, Math.min(2.8, 1.4 - eloDiff / 200));
 
   // Poisson: calculate win/draw/loss probabilities
   let homeWin = 0, draw = 0, awayWin = 0;
@@ -579,7 +673,7 @@ function generateColdStartPrediction(match: any): any | null {
   const total = homeWin + draw + awayWin;
   homeWin /= total; draw /= total; awayWin /= total;
 
-  // Find most likely score
+  // Find most likely score (raw Poisson mode)
   let bestScore = '1-1';
   let bestProb = 0;
   for (let h = 0; h <= 4; h++) {
@@ -589,9 +683,39 @@ function generateColdStartPrediction(match: any): any | null {
     }
   }
 
-  // Confidence: low when few historical matches
+  // Only force a decisive score when there is a CLEAR winner. A match is
+  // decisive only if the winner beats the runner-up (the other of
+  // home/draw/away) by a meaningful margin — NOT merely beats the draw.
+  // Man Utd vs Nottingham (hw .37 / aw .38 / d .25) is a coin-flip between
+  // home and away, so it must keep the raw mode (1-1), not be forced to 0-1.
+  const isHomeWin = homeWin > draw && homeWin > awayWin;
+  const isAwayWin = awayWin > draw && awayWin > homeWin;
+  const sortedProbs = [homeWin, draw, awayWin].sort((x, y) => y - x);
+  const runnerUpMargin = sortedProbs[0] - sortedProbs[1]; // winner beats 2nd choice
+  if ((isHomeWin || isAwayWin) && runnerUpMargin > 0.08) {
+    // Find best score where winner actually wins (not draw or loss)
+    let consistentScore = isHomeWin ? '2-1' : '1-2';
+    let consistentProb = 0;
+    for (let h = 0; h <= 4; h++) {
+      for (let a = 0; a <= 4; a++) {
+        if (isHomeWin && h <= a) continue;
+        if (isAwayWin && a <= h) continue;
+        const p = poissonProbability(homeExpectedGoals, h) * poissonProbability(awayExpectedGoals, a);
+        if (p > consistentProb) { consistentProb = p; consistentScore = `${h}-${a}`; }
+      }
+    }
+    bestScore = consistentScore;
+  }
+
+  // Confidence: reflect how DECISIVE the prediction is (how peaked the
+  // distribution is) plus data availability. A coin-flip stays low even with
+  // lots of history; a clear favourite gets credit. Avoids the old bimodal
+  // (0.3 vs 0.6) collapse.
   const historyCount = Math.min(homeHistory.length, awayHistory.length);
-  const confidence = Math.max(0.3, Math.min(0.6, 0.3 + historyCount * 0.05));
+  const maxProb = Math.max(homeWin, draw, awayWin); // ~0.34 coin flip .. ~0.55 clear fav
+  const decisiveness = Math.max(0, Math.min(1, (maxProb - 0.34) / 0.21)); // 0..1
+  const dataVolume = Math.min(0.1, historyCount * 0.01);
+  const confidence = Math.max(0.3, Math.min(0.6, 0.3 + decisiveness * 0.2 + dataVolume));
 
   return {
     home_win_probability: parseFloat(homeWin.toFixed(4)),
@@ -604,32 +728,31 @@ function generateColdStartPrediction(match: any): any | null {
   };
 }
 
-// Get upcoming matches (next 7 days, Beijing time UTC+8)
+// Get upcoming matches (next 14 days by default; widened from 7 so that
+// during winter breaks the page still surfaces multiple leagues instead of
+// only the one league still playing that week, e.g. Premier League.)
 router.get('/upcoming', async (req: Request, res: Response) => {
-  const cacheKey = 'predictions:upcoming';
+  const hoursParam = req.query.hours as string | undefined;
+  const hours = hoursParam ? parseInt(hoursParam, 10) : 14 * 24; // default 14 days, or 48 if specified
+  const cacheKey = `predictions:upcoming:${hours}`;
   const cached = getCached(cacheKey);
   if (cached) {
-    console.log('Cache hit: /predictions/upcoming');
+    console.log(`Cache hit: /predictions/upcoming?hours=${hours}`);
     return res.json({ success: true, data: cached.data } as ApiResponse<any[]>);
   }
 
   try {
-    // Beijing time: UTC+8
+    // When hours=48, strictly query SCHEDULED matches in [now, now+48h], no fallback
+    const is48h = hoursParam === '48';
+
     const now = new Date();
-    const beijingOffset = 8 * 60 * 60 * 1000;
-    const beijingNow = new Date(now.getTime() + beijingOffset);
-    const todayStart = new Date(beijingNow.getFullYear(), beijingNow.getMonth(), beijingNow.getDate());
-    const next7End = new Date(todayStart.getTime() + 7 * 86400000);
+    const endStr = new Date(now.getTime() + hours * 60 * 60 * 1000).toISOString();
 
-    const startStr = todayStart.toISOString();
-    const endStr = next7End.toISOString();
+    console.log(`[upcoming] range: ${now.toISOString()} to ${endStr} (hours=${hours})`);
 
-    console.log(`[upcoming] Beijing date range: ${startStr} to ${endStr}`);
-
-    // Track if we fell back to FINISHED matches
     let isFallback = false;
 
-    // Try scheduled matches first
+    // Query SCHEDULED matches in time window
     let matchesData: any[] = [];
     let { data: matches, error } = await supabase
       .from('matches')
@@ -639,19 +762,20 @@ router.get('/upcoming', async (req: Request, res: Response) => {
         away_team:teams!away_team_id(*),
         league:leagues(*)
       `)
-      .gte('date', startStr)
+      .gte('date', now.toISOString())
       .lt('date', endStr)
+      .eq('status', 'SCHEDULED')
       .order('date', { ascending: true })
-      .limit(50);
+      .limit(200);
 
     if (error) {
       console.error('[upcoming] Supabase error:', error.code, error.message);
     }
 
-    matchesData = matches || [];
+    matchesData = (matches || []).filter(m => m.home_team && m.away_team);
 
-    // Fallback: if no scheduled matches, get recent FINISHED matches for cold-start predictions
-    if (matchesData.length === 0) {
+    // Only fallback to FINISHED when NOT hours=48 mode
+    if (matchesData.length === 0 && !is48h) {
       isFallback = true;
       console.log('[upcoming] No scheduled matches. Fetching recent FINISHED matches for cold-start predictions...');
       const { data: recentMatches, error: recentError } = await supabase
@@ -665,7 +789,6 @@ router.get('/upcoming', async (req: Request, res: Response) => {
         console.error('[upcoming] Recent matches error:', recentError.message);
       }
 
-      // Fetch ALL teams (small dataset, simpler than .in())
       const { data: allTeams, error: teamError } = await supabase
         .from('teams')
         .select('id, name, name_zh');
@@ -684,8 +807,27 @@ router.get('/upcoming', async (req: Request, res: Response) => {
       console.log(`[upcoming] Found ${matchesData.length} recent FINISHED matches, ${matchesData.filter(m => m.home_team && m.away_team).length} with teams`);
     }
 
+    // When is48h=true and no SCHEDULED matches found, return empty (no fallback)
+    if (is48h && matchesData.length === 0) {
+      console.log('[upcoming] hours=48: no SCHEDULED matches in 48h window, returning empty');
+      setCached(cacheKey, []);
+      return res.json({ success: true, data: [] } as ApiResponse<any[]>);
+    }
+
     // Generate cold-start predictions for each match
     const predictions: any[] = [];
+
+    // Fetch ALL finished matches ONCE for Elo calculation (outside loop)
+    const { data: allHistory } = await supabase
+      .from('matches')
+      .select('home_team_id, away_team_id, home_goals, away_goals, date')
+      .eq('status', 'FINISHED')
+      .order('date', { ascending: true })
+      .limit(200);
+
+    // Global divergent Elo per team
+    const teamElos = computeTeamElos(allHistory);
+
     for (const match of matchesData || []) {
       // Skip matches with missing home team
       if (!match.home_team || !match.home_team.name) {
@@ -697,54 +839,48 @@ router.get('/upcoming', async (req: Request, res: Response) => {
         continue;
       }
 
-      // Try to find existing prediction
-      const existingPred = await supabase
-        .from('predictions')
-        .select('*')
-        .eq('match_id', match.id)
-        .single();
+      // Skip existing prediction check for demo_schedule matches (always cold-start)
+      const isDemo = match.source === 'demo_schedule';
+      if (!isDemo) {
+        const existingPred = await supabase
+          .from('predictions')
+          .select('*')
+          .eq('match_id', match.id)
+          .single();
 
-      if (existingPred.data) {
-        predictions.push({
-          ...existingPred.data,
-          match: match,
-          is_fallback: isFallback
-        });
-      } else {
-        // Cold-start: use English name for Elo matching (consistent with history query)
-        const homeName = match.home_team.name;
-        const awayName = match.away_team.name;
+        if (existingPred.data) {
+          predictions.push({
+            ...existingPred.data,
+            match: match,
+            is_fallback: isFallback
+          });
+          continue;
+        }
+      }
 
-        // Fetch all finished matches once for history (only once, outside loop would be better but keep simple)
-        const { data: allHistory } = await supabase
-          .from('matches')
-          .select('home_team_id, away_team_id, home_goals, away_goals')
-          .eq('status', 'FINISHED')
-          .limit(50);
-
-        const { data: allTeams } = await supabase.from('teams').select('id, name');
-        const teamIdToName = new Map<number, string>();
-        (allTeams || []).forEach((t: any) => teamIdToName.set(t.id, t.name));
+      // Cold-start: use team_id directly for Elo matching
+        const homeTeamId = match.home_team.id;
+        const awayTeamId = match.away_team.id;
 
         let homeHistory: any[] = [];
         let awayHistory: any[] = [];
 
         if (allHistory) {
           for (const m of allHistory) {
-            const hName = teamIdToName.get(m.home_team_id) || '';
-            const aName = teamIdToName.get(m.away_team_id) || '';
-            if (hName === homeName || aName === homeName) homeHistory.push({ ...m, home_team_name: hName, away_team_name: aName });
-            if (hName === awayName || aName === awayName) awayHistory.push({ ...m, home_team_name: hName, away_team_name: aName });
+            if (m.home_team_id === homeTeamId || m.away_team_id === homeTeamId)
+              homeHistory.push(m);
+            if (m.home_team_id === awayTeamId || m.away_team_id === awayTeamId)
+              awayHistory.push(m);
           }
         }
 
-        console.log(`[upcoming] Match ${match.id}: ${homeName} (history=${homeHistory.length}) vs ${awayName} (history=${awayHistory.length})`);
+        console.log(`[upcoming] Match ${match.id}: ${match.home_team.name}(id=${homeTeamId},h=${homeHistory.length}) vs ${match.away_team.name}(id=${awayTeamId},h=${awayHistory.length})`);
 
         const coldPred = generateColdStartPrediction({
           ...match,
           homeHistory,
           awayHistory
-        });
+        }, teamElos);
         if (coldPred) {
           predictions.push({
             id: 0,
@@ -755,7 +891,6 @@ router.get('/upcoming', async (req: Request, res: Response) => {
             is_fallback: isFallback
           });
         }
-      }
     }
 
     setCached(cacheKey, predictions);

@@ -437,6 +437,7 @@ export class PredictionService {
         .gte('date', fromDate)
         .lte('date', toDate)
         .eq('status', 'SCHEDULED')
+        .neq('source', 'demo_schedule')
         .order('date', { ascending: true });
 
       if (error) {

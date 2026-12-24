@@ -1,12 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { 
-  Filter, 
   Calendar, 
-  Star, 
-  TrendingUp,
-  ArrowUpDown,
-  Search
+  Star
 } from 'lucide-react';
 import { usePredictions } from '../contexts/PredictionsContext';
 import PredictionCard from '../components/PredictionCard';
@@ -17,7 +13,6 @@ const Predictions: React.FC = () => {
     predictions, 
     loading, 
     error, 
-    fetchPredictions, 
     fetchTodayPredictions, 
     fetchTomorrowPredictions,
     fetchHighConfidencePredictions,
@@ -26,16 +21,8 @@ const Predictions: React.FC = () => {
   } = usePredictions();
   const { t } = useTranslation();
 
-  const [filters, setFilters] = useState({
-    league: '',
-    minConfidence: '',
-    maxConfidence: '',
-    dateFrom: '',
-    dateTo: ''
-  });
-
   const [sortBy, setSortBy] = useState('confidence');
-  const [view, setView] = useState<'today' | 'tomorrow' | 'upcoming' | 'all' | 'high-confidence'>('upcoming');
+  const [view, setView] = useState<'today' | 'tomorrow' | 'upcoming' | 'high-confidence'>('today');
 
   useEffect(() => {
     switch (view) {
@@ -51,15 +38,8 @@ const Predictions: React.FC = () => {
       case 'high-confidence':
         fetchHighConfidencePredictions();
         break;
-      case 'all':
-        fetchPredictions(filters);
-        break;
     }
-  }, [view, filters, fetchTodayPredictions, fetchTomorrowPredictions, fetchUpcomingPredictions, fetchHighConfidencePredictions, fetchPredictions]);
-
-  const handleFilterChange = (key: string, value: string) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
-  };
+  }, [view, fetchTodayPredictions, fetchTomorrowPredictions, fetchUpcomingPredictions, fetchHighConfidencePredictions]);
 
   const handleSavePrediction = async (predictionId: number) => {
     try {
@@ -70,26 +50,55 @@ const Predictions: React.FC = () => {
   };
 
   const sortedPredictions = [...predictions].sort((a, b) => {
-    switch (sortBy) {
-      case 'confidence':
-        return (b.confidence_score || 0) - (a.confidence_score || 0);
-      case 'date':
-        return new Date((a.match?.date) || 0).getTime() - new Date((b.match?.date) || 0).getTime();
-      case 'home-win':
-        return (b.home_win_probability || 0) - (a.home_win_probability || 0);
-      case 'away-win':
-        return (b.away_win_probability || 0) - (a.away_win_probability || 0);
-      default:
-        return 0;
+    // High-confidence view always sorts by confidence desc first, then date.
+    const primaryA = view === 'high-confidence' ? (a.confidence_score || 0) : 0;
+    const primaryB = view === 'high-confidence' ? (b.confidence_score || 0) : 0;
+    let cmp = 0;
+    if (view === 'high-confidence') {
+      cmp = primaryB - primaryA;
+    } else {
+      switch (sortBy) {
+        case 'confidence':
+          cmp = (b.confidence_score || 0) - (a.confidence_score || 0);
+          break;
+        case 'date':
+          cmp = new Date((a.match?.date) || 0).getTime() - new Date((b.match?.date) || 0).getTime();
+          break;
+        case 'home-win':
+          cmp = (b.home_win_probability || 0) - (a.home_win_probability || 0);
+          break;
+        case 'away-win':
+          cmp = (b.away_win_probability || 0) - (a.away_win_probability || 0);
+          break;
+      }
     }
+    // Secondary: date ascending so same-day matches stay grouped
+    if (cmp === 0) {
+      cmp = new Date((a.match?.date) || 0).getTime() - new Date((b.match?.date) || 0).getTime();
+    }
+    return cmp;
   });
 
+  // Group by Beijing date (UTC+8) so each section header matches match dates.
+  const beijingDayLabel = (iso: string | undefined): string => {
+    if (!iso) return '日期待定';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '日期待定';
+    const b = new Date(d.getTime() + 8 * 3600 * 1000);
+    return `${b.getUTCMonth() + 1}月${b.getUTCDate()}日`;
+  };
+  const groupedPredictions = sortedPredictions.reduce<Record<string, any[]>>((acc, p) => {
+    const day = beijingDayLabel(p?.match?.date);
+    (acc[day] = acc[day] || []).push(p);
+    return acc;
+  }, {});
+  const groupedOrder = Object.keys(groupedPredictions);
+
   const viewOptions = [
-    { key: 'upcoming', label: t('predictions.tabs.upcoming'), icon: Calendar },
     { key: 'today', label: t('predictions.tabs.today'), icon: Calendar },
     { key: 'tomorrow', label: t('predictions.tabs.tomorrow'), icon: Calendar },
+    { key: 'upcoming', label: t('predictions.tabs.upcoming'), icon: Calendar },
     { key: 'high-confidence', label: t('predictions.tabs.highConfidence'), icon: Star },
-    { key: 'all', label: t('predictions.tabs.all'), icon: TrendingUp }
   ];
 
   return (
@@ -125,97 +134,6 @@ const Predictions: React.FC = () => {
         })}
       </div>
 
-      {/* Filters */}
-      {view === 'all' && (
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="card"
-        >
-          <div className="flex items-center space-x-2 mb-4">
-            <Filter className="w-5 h-5 text-gray-600" />
-            <h3 className="text-lg font-semibold text-gray-900">{t('predictions.filters.title')}</h3>
-          </div>
-          
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                {t('predictions.filters.league')}
-              </label>
-              <select
-                value={filters.league}
-                onChange={(e) => handleFilterChange('league', e.target.value)}
-                className="input"
-              >
-                <option value="">{t('predictions.filters.allLeagues')}</option>
-                <option value="39">{t('predictions.leagueOptions.premier')}</option>
-                <option value="140">{t('predictions.leagueOptions.laLiga')}</option>
-                <option value="135">{t('predictions.leagueOptions.serieA')}</option>
-                <option value="78">{t('predictions.leagueOptions.bundesliga')}</option>
-                <option value="61">{t('predictions.leagueOptions.ligue1')}</option>
-                <option value="2">{t('predictions.leagueOptions.championsLeague')}</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                {t('predictions.filters.minConfidence')}
-              </label>
-              <input
-                type="number"
-                min="0"
-                max="1"
-                step="0.1"
-                value={filters.minConfidence}
-                onChange={(e) => handleFilterChange('minConfidence', e.target.value)}
-                className="input"
-                placeholder="0.0"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                {t('predictions.filters.maxConfidence')}
-              </label>
-              <input
-                type="number"
-                min="0"
-                max="1"
-                step="0.1"
-                value={filters.maxConfidence}
-                onChange={(e) => handleFilterChange('maxConfidence', e.target.value)}
-                className="input"
-                placeholder="1.0"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                {t('predictions.filters.fromDate')}
-              </label>
-              <input
-                type="date"
-                value={filters.dateFrom}
-                onChange={(e) => handleFilterChange('dateFrom', e.target.value)}
-                className="input"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                {t('predictions.filters.toDate')}
-              </label>
-              <input
-                type="date"
-                value={filters.dateTo}
-                onChange={(e) => handleFilterChange('dateTo', e.target.value)}
-                className="input"
-              />
-            </div>
-          </div>
-        </motion.div>
-      )}
-
       {/* Sort Options */}
       <div className="flex justify-between items-center">
         <div className="flex items-center space-x-4">
@@ -233,7 +151,7 @@ const Predictions: React.FC = () => {
         </div>
 
         <div className="text-sm text-gray-600">
-          {loading ? t('predictions.loading') : t('predictions.count', { count: sortedPredictions.length })}
+          {loading ? t('predictions.loading') : t('predictions.count', { count: sortedPredictions.filter((p: any) => p && p.match && p.match.home_team && p.match.away_team).length })}
         </div>
       </div>
 
@@ -252,38 +170,37 @@ const Predictions: React.FC = () => {
         <div className="card text-center py-12">
           <p className="text-red-600 text-lg">{error}</p>
         </div>
-      ) : sortedPredictions.length > 0 ? (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
-        >
-          {sortedPredictions.map((prediction, index) => (
-            <motion.div
-              key={`match-${prediction.match_id ?? prediction.id}-index-${index}`}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, delay: index * 0.1 }}
-            >
-              <PredictionCard 
-                prediction={prediction} 
-                onSave={handleSavePrediction}
-              />
-            </motion.div>
+      ) : sortedPredictions.filter((p: any) => p && p.match && p.match.home_team && p.match.away_team).length > 0 ? (
+        <div className="space-y-8">
+          {groupedOrder.map((day) => (
+            <div key={day} className="space-y-4">
+              <div className="flex items-center space-x-2 sticky top-16 z-10 bg-white py-1">
+                <Calendar className="h-4 w-4 text-gray-400" />
+                <span className="text-sm font-semibold text-gray-700">{day}</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {groupedPredictions[day]
+                  .filter((p: any) => p && p.match && p.match.home_team && p.match.away_team)
+                  .map((prediction, index) => (
+                  <motion.div
+                    key={`match-${prediction.match_id ?? prediction.id}-${day}-${index}`}
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.3, delay: index * 0.1 }}
+                  >
+                    <PredictionCard 
+                      prediction={prediction} 
+                      onSave={handleSavePrediction}
+                    />
+                  </motion.div>
+                ))}
+              </div>
+            </div>
           ))}
-        </motion.div>
+        </div>
       ) : (
         <div className="card text-center py-12">
           <p className="text-gray-500 text-lg">{t('predictions.empty')}</p>
-        </div>
-      )}
-
-      {/* Load More Button */}
-      {view === 'all' && sortedPredictions.length > 0 && (
-        <div className="text-center">
-          <button className="btn btn-primary">
-            {t('predictions.loadMore')}
-          </button>
         </div>
       )}
     </div>

@@ -16,8 +16,8 @@ const zh = {
     signUp: '注册'
   },
   home: {
-    heroTitle: '足球博彩预测',
-    heroSubtitle: '基于 AI 的全球各大联赛足球比赛预测，提供带置信度评分的精准投注参考。',
+    heroTitle: '足球预测',
+    heroSubtitle: '基于 AI 的全球各大联赛足球比赛预测，提供带置信度评分的精准预测参考。',
     viewPredictions: '查看预测',
     liveMatches: '实时比赛',
     featuresTitle: '为什么选择我们的预测？',
@@ -71,7 +71,7 @@ const zh = {
   },
   predictions: {
     title: '足球预测',
-    subtitle: '针对即将开始的足球比赛，提供带置信度评分的 AI 博彩预测',
+    subtitle: '针对即将开始的足球比赛，提供带置信度评分的 AI 精准预测参考',
     tabs: {
       upcoming: '近期',
       today: '今天',

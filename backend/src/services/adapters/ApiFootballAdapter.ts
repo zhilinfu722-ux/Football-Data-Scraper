@@ -13,9 +13,21 @@ export class ApiFootballAdapter implements DataSourceAdapter {
   };
 
   private apiKey: string;
+  private quotaRemaining: number | null = null;
+  private quotaReset: number | null = null;
 
   constructor(apiKey: string) {
     this.apiKey = apiKey;
+  }
+
+  /** Check if daily quota is available (free tier: 100/day) */
+  hasQuota(): boolean {
+    if (this.quotaRemaining === null) return true; // unknown, allow
+    return this.quotaRemaining > 0;
+  }
+
+  getQuotaRemaining(): number | null {
+    return this.quotaRemaining;
   }
 
   private async request(endpoint: string): Promise<any> {
@@ -26,10 +38,19 @@ export class ApiFootballAdapter implements DataSourceAdapter {
           'x-rapidapi-key': this.apiKey
         }
       });
+      // Track quota from response headers
+      const remaining = response.headers['x-ratelimit-remaining'];
+      const reset = response.headers['x-ratelimit-reset'];
+      if (remaining !== undefined) this.quotaRemaining = parseInt(String(remaining), 10);
+      if (reset !== undefined) this.quotaReset = parseInt(String(reset), 10);
       return response.data;
     } catch (error: any) {
       if (error.response?.status === 429) {
-        console.error(`[429 Rate Limit] Source: ${this.info.name} | Endpoint: ${endpoint} | Quota exhausted. Retry after ${error.response.headers['x-ratelimit-reset'] || 'unknown'}s`);
+          const remaining = error.response.headers['x-ratelimit-remaining'];
+          const reset = error.response.headers['x-ratelimit-reset'];
+          if (remaining !== undefined) this.quotaRemaining = parseInt(String(remaining), 10);
+          if (reset !== undefined) this.quotaReset = parseInt(String(reset), 10);
+          console.error(`[429 Rate Limit] Source: ${this.info.name} | Endpoint: ${endpoint} | Quota exhausted. Reset after ${reset || 'unknown'}s`);
       }
       throw error;
     }

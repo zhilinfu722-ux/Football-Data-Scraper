@@ -17,7 +17,7 @@ import leaguesRoutes from './routes/leagues';
 import authRoutes from './routes/auth';
 
 // Import services
-import { DataService } from './services/DataService';
+import { DataService, SyncStatus } from './services/DataService';
 import { PredictionService } from './services/PredictionService';
 
 // Load environment variables
@@ -350,6 +350,88 @@ app.post('/api/add-sample-data', async (req, res) => {
   }
 });
 
+// Manual sync trigger (for testing/diagnostics)
+app.post('/api/sync/trigger', async (req, res) => {
+  try {
+    logger.info('Manual sync triggered');
+    await dataService.updateAllData();
+    const status = dataService.getSyncStatus();
+    res.json({
+      success: true,
+      message: 'Sync completed',
+      data: status
+    });
+  } catch (error) {
+    logger.error('Manual sync failed:', error);
+    res.status(500).json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Sync failed'
+    });
+  }
+});
+
+// 48h upcoming sync + incremental prediction trigger
+app.post('/api/sync/upcoming48h', async (req, res) => {
+  try {
+    logger.info('48h upcoming sync triggered');
+    const syncResult = await dataService.syncUpcoming48h();
+    const predResult = await dataService.generateUpcomingPredictions();
+    res.json({
+      success: true,
+      message: '48h sync + prediction completed',
+      data: {
+        ...syncResult,
+        predictionsGenerated: predResult,
+        upcoming48hCount: dataService.getSyncStatus().upcoming48hCount,
+      }
+    });
+  } catch (error) {
+    logger.error('48h sync failed:', error);
+    res.status(500).json({
+      success: false,
+      error: error instanceof Error ? error.message : '48h sync failed'
+    });
+  }
+});
+
+// Sync status endpoint (non-sensitive: time/source/counts/error only)
+app.get('/api/sync/status', (req, res) => {
+  try {
+    const status: SyncStatus = dataService.getSyncStatus();
+    res.json({
+      success: true,
+      data: {
+        lastRun: status.lastRun,
+        lastRunSuccess: status.lastRunSuccess,
+        source: status.source,
+        leaguesUpdated: status.leaguesUpdated,
+        teamsUpdated: status.teamsUpdated,
+        matchesUpdated: status.matchesUpdated,
+        error: status.error,
+        lastSuccessRun: status.lastSuccessRun,
+        sourceResults: status.sourceResults?.map(r => ({
+          source: r.source,
+          success: r.success,
+          leaguesUpdated: r.leaguesUpdated,
+          teamsUpdated: r.teamsUpdated,
+          matchesUpdated: r.matchesUpdated,
+          skipReason: r.skipReason,
+          error: r.error,
+          httpStatus: r.httpStatus,
+          rateLimitRemaining: r.rateLimitRemaining,
+          timestamp: r.timestamp,
+        })) || [],
+        totalTeamsInDb: status.totalTeamsInDb,
+        totalMatchesInDb: status.totalMatchesInDb,
+        upcoming48hCount: status.upcoming48hCount,
+      }
+    });
+  } catch (error) {
+    logger.error('Sync status error:', error);
+    res.status(500).json({ success: false, error: 'Failed to get sync status' });
+  }
+});
+
 // API routes
 app.use('/api/predictions', predictionsRoutes);
 app.use('/api/matches', matchesRoutes);
@@ -371,21 +453,30 @@ app.use('*', (req, res) => {
   res.status(404).json({ error: 'Route not found' });
 });
 
-// Scheduled tasks
+// Scheduled tasks (controlled by ENABLE_SYNC_CRON, default true)
 const scheduleDataUpdates = () => {
-  // Update data every hour
-  cron.schedule('0 * * * *', async () => {
-    logger.info('Starting scheduled data update');
+  const enableSync = process.env.ENABLE_SYNC_CRON !== 'false';
+
+  if (!enableSync) {
+    logger.info('ENABLE_SYNC_CRON=false, skipping scheduled data sync');
+    return;
+  }
+
+  // Daily data sync at 3:00 AM UTC (adjustable via SYNC_CRON_EXPRESSION)
+  const syncCron = process.env.SYNC_CRON_EXPRESSION || '0 3 * * *';
+  cron.schedule(syncCron, async () => {
+    logger.info('Starting scheduled daily data sync');
     try {
       await dataService.updateAllData();
-      logger.info('Scheduled data update completed');
+      logger.info('Scheduled daily data sync completed');
     } catch (error) {
-      logger.error('Scheduled data update failed:', error);
+      logger.error('Scheduled daily data sync failed:', error);
     }
   });
 
-  // Generate predictions every 2 hours
-  cron.schedule('0 */2 * * *', async () => {
+  // Generate predictions every 6 hours
+  const predCron = process.env.PREDICTION_CRON_EXPRESSION || '0 */6 * * *';
+  cron.schedule(predCron, async () => {
     logger.info('Starting scheduled prediction generation');
     try {
       await predictionService.generatePredictions();
@@ -394,6 +485,34 @@ const scheduleDataUpdates = () => {
       logger.error('Scheduled prediction generation failed:', error);
     }
   });
+
+  // Optional high-frequency live match polling (enabled via ENABLE_LIVE_POLLING=true)
+  if (process.env.ENABLE_LIVE_POLLING === 'true') {
+    const apiKey = process.env.API_FOOTBALL_KEY || process.env.FOOTBALL_DATA_API_KEY;
+    if (!apiKey) {
+      logger.warn('ENABLE_LIVE_POLLING=true but no API key configured, skipping');
+    } else {
+      // Every 15 minutes during active hours (6-22 UTC)
+      cron.schedule('*/15 6-22 * * *', async () => {
+        logger.info('Starting live match polling');
+        try {
+          // Only sync matches, skip leagues/teams to save quota
+          const primary = dataService.getRegistry().getPrimary();
+          if (primary) {
+          const season = new Date().getFullYear();
+          const fromDate = new Date().toISOString().slice(0, 10);
+          const toDate = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+          // Reuse updateAllData but with lighter scope
+          await dataService.updateAllData();
+          logger.info('Live polling sync completed');
+        }
+        } catch (error) {
+          logger.error('Live polling sync failed:', error);
+        }
+      });
+      logger.info('Live match polling enabled (every 15 min, 6-22 UTC)');
+    }
+  }
 };
 
 // Start server

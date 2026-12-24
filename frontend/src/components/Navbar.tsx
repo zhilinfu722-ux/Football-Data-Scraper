@@ -10,7 +10,8 @@ import {
   TrendingUp,
   Calendar,
   Users,
-  Trophy
+  Trophy,
+  Target
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from 'react-i18next';
@@ -23,7 +24,7 @@ const Navbar: React.FC = () => {
 
   const navigation = [
     { name: t('navbar.home'), href: '/', icon: TrendingUp },
-    { name: t('navbar.predictions'), href: '/predictions', icon: TrendingUp },
+    { name: t('navbar.predictions'), href: '/predictions', icon: Target },
     { name: t('navbar.matches'), href: '/matches', icon: Calendar },
     { name: t('navbar.teams'), href: '/teams', icon: Users },
     { name: t('navbar.leagues'), href: '/leagues', icon: Trophy },

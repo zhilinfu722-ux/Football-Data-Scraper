@@ -4,6 +4,12 @@ import { MatchFilters, ApiResponse, PaginatedResponse } from '../types';
 
 const router = express.Router();
 
+// Default window (days) around "now" when no explicit date filter is given.
+// Without this, ordering by date desc returns the globally newest matches,
+// which across a year boundary pushes current-date matches out of the page.
+const DEFAULT_WINDOW_DAYS_BEFORE = 21;
+const DEFAULT_WINDOW_DAYS_AFTER = 21;
+
 // Get all matches with filters
 router.get('/', async (req: Request, res: Response) => {
   try {
@@ -11,11 +17,23 @@ router.get('/', async (req: Request, res: Response) => {
       league,
       team,
       status,
-      dateFrom,
-      dateTo,
+      dateFrom: rawDateFrom,
+      dateTo: rawDateTo,
       page = 1,
       limit = 20
     } = req.query as MatchFilters & { page?: string; limit?: string };
+
+    // When the caller does not restrict the date range, default to a window
+    // centred on the current time so current-date matches are always included.
+    let dateFrom = rawDateFrom;
+    let dateTo = rawDateTo;
+    if (!dateFrom || !dateTo) {
+      const now = new Date();
+      const from = new Date(now.getTime() - DEFAULT_WINDOW_DAYS_BEFORE * 86400000);
+      const to = new Date(now.getTime() + DEFAULT_WINDOW_DAYS_AFTER * 86400000);
+      dateFrom = dateFrom || from.toISOString();
+      dateTo = dateTo || to.toISOString();
+    }
 
     let query = supabase
       .from('matches')
@@ -68,11 +86,30 @@ router.get('/', async (req: Request, res: Response) => {
       } as ApiResponse<null>);
     }
 
+    // Second-pass status verification: upstream status may lag behind the
+    // actual kickoff time. Reconcile SCHEDULED rows against the current time
+    // so a match that has already started is not shown as "未开始".
+    // Football matches run ~90-120 min; we conservatively treat a SCHEDULED
+    // match older than 3h as FINISHED (待核对), otherwise as LIVE.
+    const nowMs = Date.now();
+    const dataWithVerifiedStatus = (data || []).map((m: any) => {
+      if (m.status !== 'SCHEDULED' || !m.date) return m;
+      const kickoff = new Date(m.date).getTime();
+      if (isNaN(kickoff)) return m;
+      if (nowMs >= kickoff + 3 * 3600 * 1000) {
+        return { ...m, status: 'FINISHED', status_verified: 'corrected' };
+      }
+      if (nowMs >= kickoff) {
+        return { ...m, status: 'LIVE', status_verified: 'corrected' };
+      }
+      return m;
+    });
+
     const total = count || 0;
     const totalPages = Math.ceil(total / limitNum);
 
     const response: PaginatedResponse<any> = {
-      data: data || [],
+      data: dataWithVerifiedStatus,
       pagination: {
         page: pageNum,
         limit: limitNum,

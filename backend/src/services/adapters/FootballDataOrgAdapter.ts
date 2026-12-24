@@ -103,6 +103,13 @@ export class FootballDataOrgAdapter implements DataSourceAdapter {
     }
   }
 
+  private static readonly STATUS_MAP: Record<string, string> = {
+    NS: 'SCHEDULED', TIMED: 'SCHEDULED',
+    '1H': 'LIVE', '2H': 'LIVE', HT: 'LIVE', PA: 'LIVE',
+    FT: 'FINISHED', AET: 'FINISHED', PEN: 'FINISHED',
+    PST: 'POSTPONED', CANC: 'CANCELLED',
+  };
+
   async fetchMatches(leagueId: number, season: number, fromDate: string, toDate: string): Promise<MatchData[]> {
     try {
       const code = FootballDataOrgAdapter.CODE_MAP[leagueId];
@@ -111,22 +118,42 @@ export class FootballDataOrgAdapter implements DataSourceAdapter {
         return [];
       }
 
-      const data = await this.request<{ matches: any[] }>(
-        `/matches?competitions=${code}&dateFrom=${fromDate}&dateTo=${toDate}&limit=100`
-      );
-      if (!data?.matches) return [];
+      // API limits to 10-day windows; chunk into 10-day segments
+      const from = new Date(fromDate);
+      const to = new Date(toDate);
+      const allMatches: MatchData[] = [];
 
-      return data.matches.map((m: any) => ({
-        date: m.utcDate || m.date,
-        homeTeamName: m.homeTeam?.name || '',
-        awayTeamName: m.awayTeam?.name || '',
-        leagueId,
-        homeGoals: m.score?.fullTime?.home ?? null,
-        awayGoals: m.score?.fullTime?.away ?? null,
-        status: m.status || 'SCHEDULED',
-        source: 'football-data.org',
-        originId: String(m.id)
-      }));
+      let current = new Date(from);
+      while (current <= to) {
+        const chunkEnd = new Date(Math.min(current.getTime() + 10 * 86400000, to.getTime()));
+        const chunkFrom = current.toISOString().slice(0, 10);
+        const chunkTo = chunkEnd.toISOString().slice(0, 10);
+
+        try {
+          const data = await this.request<{ matches: any[] }>(
+            `/matches?competitions=${code}&dateFrom=${chunkFrom}&dateTo=${chunkTo}&limit=100`
+          );
+          if (data?.matches) {
+            allMatches.push(...data.matches.map((m: any) => ({
+          date: m.utcDate || m.date,
+          homeTeamName: m.homeTeam?.name || '',
+          awayTeamName: m.awayTeam?.name || '',
+          leagueId,
+          homeGoals: m.score?.fullTime?.home ?? null,
+          awayGoals: m.score?.fullTime?.away ?? null,
+          status: FootballDataOrgAdapter.STATUS_MAP[m.status] || 'SCHEDULED',
+          source: 'football-data.org',
+          originId: String(m.id)
+        })));
+          }
+        } catch (e: any) {
+          console.error(`[football-data.org] chunk ${chunkFrom}-${chunkTo} error:`, e.message);
+        }
+
+        current = new Date(chunkEnd.getTime() + 86400000);
+      }
+
+      return allMatches;
     } catch (error: any) {
       console.error('[football-data.org] fetchMatches error:', error.message);
       return [];

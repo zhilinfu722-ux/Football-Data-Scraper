@@ -7,7 +7,17 @@ const router = express.Router();
 // Get current user
 router.get('/user', async (req: Request, res: Response) => {
   try {
-    const { data: { user }, error } = await supabase.auth.getUser();
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.replace('Bearer ', '') || '';
+    
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        error: 'No token provided'
+      } as ApiResponse<null>);
+    }
+
+    const { data: { user }, error } = await supabase.auth.getUser(token);
 
     if (error) {
       return res.status(401).json({
@@ -35,10 +45,13 @@ router.post('/signup', async (req: Request, res: Response) => {
   try {
     const { email, password, username } = req.body;
 
+    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
+        emailRedirectTo: `${frontendUrl}/auth/callback`,
         data: {
           username
         }
@@ -52,14 +65,58 @@ router.post('/signup', async (req: Request, res: Response) => {
       } as ApiResponse<null>);
     }
 
+    // Check if email is confirmed
+    const isConfirmed = data?.user?.email_confirmed_at != null;
+
     res.json({
       success: true,
       data,
-      message: 'User registered successfully'
+      message: isConfirmed ? 'User registered successfully' : 'User registered. Please check your email to verify your account.',
+      emailConfirmed: isConfirmed
     } as ApiResponse<any>);
 
   } catch (error) {
     console.error('Error signing up:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Internal server error'
+    } as ApiResponse<null>);
+  }
+});
+
+// Resend email verification
+router.post('/resend-verification', async (req: Request, res: Response) => {
+  try {
+    const { email } = req.body;
+    if (!email) {
+      return res.status(400).json({
+        success: false,
+        error: 'Email is required'
+      } as ApiResponse<null>);
+    }
+
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email,
+      options: {
+        emailRedirectTo: `${process.env.FRONTEND_URL || 'http://localhost:3000'}/auth/callback`
+      }
+    });
+
+    if (error) {
+      return res.status(400).json({
+        success: false,
+        error: error.message
+      } as ApiResponse<null>);
+    }
+
+    res.json({
+      success: true,
+      message: 'Verification email sent. Please check your inbox.'
+    } as ApiResponse<null>);
+
+  } catch (error) {
+    console.error('Error resending verification:', error);
     res.status(500).json({
       success: false,
       error: 'Internal server error'
@@ -129,7 +186,17 @@ router.post('/signout', async (req: Request, res: Response) => {
 router.post('/save-prediction', async (req: Request, res: Response) => {
   try {
     const { predictionId } = req.body;
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.replace('Bearer ', '') || '';
+    
+    if (!token) {
+      return res.status(401).json({
+        success: false,
+        error: 'No token provided'
+      } as ApiResponse<null>);
+    }
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
 
     if (authError || !user) {
       return res.status(401).json({
@@ -170,12 +237,24 @@ router.post('/save-prediction', async (req: Request, res: Response) => {
 // Get user saved predictions
 router.get('/saved-predictions', async (req: Request, res: Response) => {
   try {
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-
-    if (authError || !user) {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.replace('Bearer ', '') || '';
+    
+    if (!token) {
+      console.log('[saved-predictions] 401: No token provided');
       return res.status(401).json({
         success: false,
-        error: 'Not authenticated'
+        error: 'No token provided'
+      } as ApiResponse<null>);
+    }
+
+    const { data: { user }, error: authError } = await supabase.auth.getUser(token);
+
+    if (authError || !user) {
+      console.log('[saved-predictions] 401: Token invalid/expired -', authError?.message || 'user not found');
+      return res.status(401).json({
+        success: false,
+        error: 'Token invalid or expired'
       } as ApiResponse<null>);
     }
 

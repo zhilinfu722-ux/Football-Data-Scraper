@@ -1,9 +1,11 @@
 // Configuration file for environment variables
 export const config = {
-  // API Configuration
-  apiUrl: import.meta.env.VITE_REACT_APP_API_URL || 
-          import.meta.env.REACT_APP_API_URL || 
-          'https://football-backend-aiyd.onrender.com/api',
+  // API Configuration: prefer relative /api in dev (Vite proxy), absolute URL in prod
+  apiUrl: import.meta.env.VITE_REACT_APP_API_URL
+    ? import.meta.env.VITE_REACT_APP_API_URL
+    : import.meta.env.REACT_APP_API_URL
+    ? import.meta.env.REACT_APP_API_URL
+    : '/api',
   
   // Supabase Configuration
   supabase: {

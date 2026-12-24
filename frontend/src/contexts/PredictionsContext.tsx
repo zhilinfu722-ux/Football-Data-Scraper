@@ -3,6 +3,7 @@ import axios from 'axios';
 import toast from 'react-hot-toast';
 import { config } from '../config';
 import { useTranslation } from 'react-i18next';
+import { supabase } from './AuthContext';
 
 interface Prediction {
   id: number;
@@ -57,6 +58,12 @@ interface PredictionsContextType {
 }
 
 const CACHE_TTL = 5 * 60 * 1000;
+
+// Helper: get auth token from Supabase session
+async function getAuthToken(): Promise<string | null> {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.access_token || null;
+}
 
 interface CacheEntry {
   data: Prediction[];
@@ -239,9 +246,19 @@ export const PredictionsProvider: React.FC<{ children: React.ReactNode }> = ({ c
   };
 
   const savePrediction = async (predictionId: number) => {
+    const token = await getAuthToken();
+    if (!token) {
+      toast.error('请先登录后再收藏');
+      const redirect = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.href = `/login?redirect=${redirect}`;
+      return;
+    }
+
     try {
       const response = await axios.post(`${config.apiUrl}/auth/save-prediction`, {
         predictionId
+      }, {
+        headers: { Authorization: `Bearer ${token}` }
       });
 
       if (response.data.success) {
@@ -251,20 +268,35 @@ export const PredictionsProvider: React.FC<{ children: React.ReactNode }> = ({ c
         throw new Error(response.data.error || t('predictionsContext.saveFailed'));
       }
     } catch (err: any) {
-      const errorMessage = err.response?.data?.error || err.message || t('predictionsContext.saveFailed');
-      toast.error(errorMessage);
+      if (err.response?.status === 401) {
+        // Expose 401 status; let the page decide (e.g. show login prompt)
+        toast.error('登录已过期，请重新登录');
+      } else {
+        const errorMessage = err.response?.data?.error || err.message || t('predictionsContext.saveFailed');
+        toast.error(errorMessage);
+      }
     }
   };
 
   const fetchSavedPredictions = async () => {
+    const token = await getAuthToken();
+    if (!token) {
+      setSavedPredictions([]);
+      return;
+    }
+
     try {
-      const response = await axios.get(`${config.apiUrl}/auth/saved-predictions`);
+      const response = await axios.get(`${config.apiUrl}/auth/saved-predictions`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
 
       if (response.data.success) {
         setSavedPredictions(response.data.data || []);
       }
     } catch (err: any) {
-      console.error('Failed to fetch saved predictions:', err);
+      if (err.response?.status !== 401) {
+        console.error('Failed to fetch saved predictions:', err);
+      }
     }
   };
 

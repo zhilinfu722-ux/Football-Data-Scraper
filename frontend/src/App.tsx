@@ -6,6 +6,7 @@ import { PredictionsProvider } from './contexts/PredictionsContext';
 import Navbar from './components/Navbar';
 import Home from './pages/Home';
 import Predictions from './pages/Predictions';
+import PredictionDetail from './pages/PredictionDetail';
 import Matches from './pages/Matches';
 import MatchDetail from './pages/MatchDetail';
 import Teams from './pages/Teams';
@@ -26,6 +27,7 @@ function App() {
               <Routes>
                 <Route path="/" element={<Home />} />
                 <Route path="/predictions" element={<Predictions />} />
+                <Route path="/predictions/:id" element={<PredictionDetail />} />
                 <Route path="/matches" element={<Matches />} />
                 <Route path="/matches/:id" element={<MatchDetail />} />
                 <Route path="/teams" element={<Teams />} />

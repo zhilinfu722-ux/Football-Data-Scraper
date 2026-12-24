@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Calendar, Users, Trophy, Target } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -9,6 +9,7 @@ import { formatToBeijingTime } from '../utils/date';
 
 const MatchDetail: React.FC = () => {
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
   const [match, setMatch] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +55,7 @@ const MatchDetail: React.FC = () => {
     return (
       <div className="card text-center py-12">
         <p className="text-red-600 text-lg mb-4">{error || '比赛不存在'}</p>
-        <Link to="/matches" className="btn btn-primary inline-block">
+        <Link to={(location.state as any)?.from || '/matches'} className="btn btn-primary inline-flex items-center">
           <ArrowLeft className="w-4 h-4 mr-2" />
           {t('navbar.matches')}
         </Link>
@@ -65,12 +66,13 @@ const MatchDetail: React.FC = () => {
   const statusClass = match.status === 'FINISHED' ? 'bg-gray-100 text-gray-600' :
     match.status === 'LIVE' ? 'bg-red-100 text-red-600' : 'bg-blue-100 text-blue-600';
   const statusLabel = match.status === 'FINISHED' ? '已完赛' : match.status === 'LIVE' ? '进行中' : '未开始';
+  const backTo = (location.state as any)?.from || '/matches';
 
   return (
     <div className="space-y-6 max-w-3xl mx-auto">
-      <Link to="/matches" className="inline-flex items-center text-sm text-gray-600 hover:text-gray-900">
+      <Link to={backTo} className="inline-flex items-center text-sm text-gray-600 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-400 rounded px-2 py-1">
         <ArrowLeft className="w-4 h-4 mr-1" />
-        {t('navbar.matches')}
+        {(location.state as any)?.fromLabel || t('navbar.matches')}
       </Link>
 
       <motion.div
@@ -136,6 +138,14 @@ const MatchDetail: React.FC = () => {
             <Trophy className="h-4 w-4 text-gray-400" />
             <span>{match.league ? (match.league.name_zh || match.league.name) : ''}</span>
           </div>
+        </div>
+
+        {/* Data note */}
+        <div className="mt-4 pt-4 border-t border-gray-100 text-xs text-gray-400">
+          <p>基于历史样本量，非投注建议</p>
+          {match.home_goals !== null && match.away_goals !== null && (
+            <p className="mt-1">比分来自实际赛果</p>
+          )}
         </div>
       </motion.div>
     </div>

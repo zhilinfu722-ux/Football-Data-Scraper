@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -12,6 +12,12 @@ const Login: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const { signIn } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const rawRedirect = searchParams.get('redirect');
+  // Validate: must be relative path (starts with '/'), not protocol-relative ('//')
+  const redirect = rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
+    ? rawRedirect
+    : null;
   const { t } = useTranslation();
 
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +29,7 @@ const Login: React.FC = () => {
 
     try {
       await signIn(email, password);
-      navigate('/');
+      navigate(redirect || '/');
     } catch (error: any) {
       console.error('Login error:', error);
       const msg = error?.message || error?.error?.message || '登录失败，请检查邮箱和密码';

@@ -20,10 +20,11 @@ export interface Team {
   name_zh?: string;
   code: string;
   country: string;
-  founded: number;
-  national: boolean;
+  founded?: number;
+  national?: boolean;
   logo: string;
   venue_id: number;
+  league_id?: number;
   source?: string;
   origin_id?: string;
   created_at: string;

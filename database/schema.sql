@@ -155,7 +155,7 @@ BEGIN
     NEW.updated_at = NOW();
     RETURN NEW;
 END;
-$$ language 'plpgsql';
+$$ language 'plpgsql' SECURITY DEFINER SET search_path = pg_catalog, public;
 
 CREATE TRIGGER update_leagues_updated_at BEFORE UPDATE ON leagues FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 CREATE TRIGGER update_venues_updated_at BEFORE UPDATE ON venues FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
@@ -315,6 +315,16 @@ CREATE INDEX IF NOT EXISTS idx_matches_source ON matches(source);
 CREATE INDEX IF NOT EXISTS idx_leagues_origin_id ON leagues(origin_id);
 CREATE INDEX IF NOT EXISTS idx_teams_origin_id ON teams(origin_id);
 CREATE INDEX IF NOT EXISTS idx_matches_origin_id ON matches(origin_id);
+
+-- ============================================================
+-- Migration 6: teams.league_id (idempotent)
+-- Links each team to its primary league so the teams page can
+-- filter + sort by league heat tier. Populated by the sync
+-- (DataService sets league_id from the league being synced);
+-- the teams API also derives it from matches as a fallback.
+-- ============================================================
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS league_id INTEGER REFERENCES leagues(id);
+CREATE INDEX IF NOT EXISTS idx_teams_league_id ON teams(league_id);
 
 -- RLS for data_sources
 ALTER TABLE data_sources ENABLE ROW LEVEL SECURITY;

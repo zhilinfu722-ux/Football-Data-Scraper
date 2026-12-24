@@ -48,21 +48,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signUp = async (email: string, password: string, username: string) => {
     try {
-      const { error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: {
-            username
-          }
-        }
+      const res = await fetch(`${import.meta.env.VITE_REACT_APP_API_URL || import.meta.env.REACT_APP_API_URL || '/api'}/auth/signup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password, username })
       });
-
-      if (error) {
-        throw error;
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.error || 'Registration failed');
       }
-
-      toast.success(t('auth.registrationSuccess'));
+      toast.success(data.message || t('auth.registrationSuccess'));
+      return data;
     } catch (error: any) {
       toast.error(error.message || t('auth.registrationFailed'));
       throw error;
