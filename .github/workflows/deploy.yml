@@ -18,7 +18,6 @@ jobs:
       uses: actions/setup-node@v4
       with:
         node-version: '18'
-        cache: 'npm'
     
     - name: Install dependencies
       run: |
@@ -65,12 +64,11 @@ jobs:
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '20'
-        cache: 'npm'
+        node-version: '18'
     
     - name: Install dependencies
       run: |
-        cd frontend
+        cd backend
         npm install
     
     - name: Build frontend
@@ -115,7 +113,6 @@ jobs:
       uses: actions/setup-node@v4
       with:
         node-version: '18'
-        cache: 'npm'
     
     - name: Install dependencies
       run: |
@@ -147,12 +144,11 @@ jobs:
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '18'
-        cache: 'npm'
+        node-version: '20'
     
-    - name: Install backend dependencies
+    - name: Install dependencies
       run: |
-        cd backend
+        cd frontend
         npm install
     
     - name: Run backend tests
